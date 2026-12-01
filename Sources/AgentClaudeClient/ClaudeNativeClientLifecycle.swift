@@ -43,7 +43,7 @@ public final class ClaudeNativeClientLifecycle {
     /// and event-stream finishing ahead of it; a new start must not overlap them.
     public func awaitShutdown(isolation: isolated (any Actor)? = #isolation) async {
         guard isShutdownInFlight else { return }
-        await withCheckedContinuation(isolation: isolation) { shutdownWaiters.append($0) }
+        await withCheckedContinuation { shutdownWaiters.append($0) }
     }
     @_spi(Testing) public func setConfigURLForTesting(_ url: URL?) { configURL = url }
     public func prepareRuntime(preparer: ClaudeNativeRuntimePreparer,
