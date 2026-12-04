@@ -19,7 +19,8 @@ public struct GeminiACPResumeMetadata: Codable, Equatable, Sendable {
 }
 
 public struct AgentSession: Codable, Identifiable, Sendable {
-	public static let currentSerializationVersion = 4
+	/// 5: usage rows may carry `turnID` (Phase 3, replay-safe usage accounting).
+	public static let currentSerializationVersion = 5
 	public static let legacyUnversionedSerializationVersion = 0
 
 	public let id: UUID

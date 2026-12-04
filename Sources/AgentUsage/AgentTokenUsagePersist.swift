@@ -38,6 +38,37 @@ public struct AgentTokenUsagePersist: Codable, Equatable, Sendable {
 	/// allocated and traversed.
 	public static let maxRetainedTurns = 512
 
+	/// Upper bound, in UTF-8 bytes, for a persisted turn identity (Phase 3). An identity
+	/// is provider- or file-influenced; an empty or longer one is DROPPED to nil, so a
+	/// tampered file can never make one row stand for many turns.
+	public static let maxTurnIDBytes = 256
+
+	/// A turn identity within the bound, or nil.
+	public static func boundedTurnID(_ raw: String?) -> String? {
+		guard let raw, !raw.isEmpty, raw.utf8.count <= maxTurnIDBytes else { return nil }
+		return raw
+	}
+
+	/// True when the row carries counts the provider reported (prompt, completion or a
+	/// context reading), as opposed to local estimates only.
+	public var hasProviderUsage: Bool {
+		promptTokens > 0 || completionTokens > 0 || (contextUsedTokens ?? 0) > 0
+	}
+
+	/// Replay-safe write (Phase 3). When a detailed row already accounts for the same
+	/// non-nil `turnID`, the new row REPLACES it in place; otherwise it is appended. The
+	/// result is bounded by `retained(_:)`. A turn already folded into the retention
+	/// summary has no identity left to match, so re-saving it appends.
+	public static func upserting(_ row: AgentTokenUsagePersist, into rows: [AgentTokenUsagePersist]) -> [AgentTokenUsagePersist] {
+		var rows = rows
+		if let turnID = row.turnID,
+		   let index = rows.firstIndex(where: { !$0.isCumulativeSummary && $0.turnID == turnID }) {
+			rows[index] = row
+			return retained(rows)
+		}
+		return retained(rows + [row])
+	}
+
 	/// Domain bound for a DERIVED single-turn total carried on a summary row (thirteenth
 	/// round, finding 3). A single turn's provider total is `prompt + completion` (two
 	/// fields each ≤ `maxPersistedTokenCount`), and a Gemini turn-total can fall back to
@@ -111,7 +142,8 @@ public struct AgentTokenUsagePersist: Codable, Equatable, Sendable {
 			estimatedUserInputTokens: estimatedUserInputTokens,
 			estimatedToolInputTokens: estimatedToolInputTokens,
 			estimatedToolOutputTokens: estimatedToolOutputTokens,
-			timestamp: timestamp
+			timestamp: timestamp,
+			turnID: turnID
 		)
 	}
 
@@ -352,6 +384,9 @@ public struct AgentTokenUsagePersist: Codable, Equatable, Sendable {
 	/// Decode/construction-time evidence that at least one summary companion field was
 	/// PRESENT but out of the derived domain (fourteenth round, finding 1). Never persisted.
 	public let hasInvalidSummaryCompanion: Bool
+	/// Identity of the logical turn this row accounts for (Phase 3), or nil for a legacy
+	/// row, a summary row, or a write that had no identity. Bounded by `maxTurnIDBytes`.
+	public let turnID: String?
 
 	/// True when this row aggregates dropped turns instead of describing one real turn.
 	public var isCumulativeSummary: Bool {
@@ -369,7 +404,8 @@ public struct AgentTokenUsagePersist: Codable, Equatable, Sendable {
 		summarizedTurnCount: Int? = nil,
 		summarizedOpenCodeLatestReading: Int? = nil,
 		summarizedGeminiLastTurnTotal: Int? = nil,
-		summarizedGeminiCumulativeTotal: Int? = nil
+		summarizedGeminiCumulativeTotal: Int? = nil,
+		turnID: String? = nil
 	) {
 		self.promptTokens = Self.boundedTokenCount(promptTokens)
 		self.completionTokens = Self.boundedTokenCount(completionTokens)
@@ -411,6 +447,8 @@ public struct AgentTokenUsagePersist: Codable, Equatable, Sendable {
 		self.summarizedGeminiLastTurnTotal = boundedCompanion(summarizedGeminiLastTurnTotal)
 		self.summarizedGeminiCumulativeTotal = boundedCompanion(summarizedGeminiCumulativeTotal)
 		self.hasInvalidSummaryCompanion = companionInvalid
+		// A summary aggregates many turns, so it never carries one turn's identity.
+		self.turnID = (summarizedTurnCount ?? 0) > 0 ? nil : Self.boundedTurnID(turnID)
 	}
 
 	public var estimatedInputTokens: Int {
@@ -444,6 +482,7 @@ public struct AgentTokenUsagePersist: Codable, Equatable, Sendable {
 		case summarizedOpenCodeLatestReading
 		case summarizedGeminiLastTurnTotal
 		case summarizedGeminiCumulativeTotal
+		case turnID
 	}
 
 	public init(from decoder: Decoder) throws {
@@ -492,6 +531,10 @@ public struct AgentTokenUsagePersist: Codable, Equatable, Sendable {
 		summarizedGeminiLastTurnTotal = try decodeCompanion(.summarizedGeminiLastTurnTotal)
 		summarizedGeminiCumulativeTotal = try decodeCompanion(.summarizedGeminiCumulativeTotal)
 		hasInvalidSummaryCompanion = companionInvalid
+		turnID = (summarizedTurnCount ?? 0) > 0
+			? nil
+			// A wrong-typed identity is dropped, never a reason to fail the whole session.
+			: Self.boundedTurnID((try? container.decodeIfPresent(String.self, forKey: .turnID)) ?? nil)
 	}
 
 	public func encode(to encoder: Encoder) throws {
@@ -507,6 +550,7 @@ public struct AgentTokenUsagePersist: Codable, Equatable, Sendable {
 		try container.encodeIfPresent(summarizedOpenCodeLatestReading, forKey: .summarizedOpenCodeLatestReading)
 		try container.encodeIfPresent(summarizedGeminiLastTurnTotal, forKey: .summarizedGeminiLastTurnTotal)
 		try container.encodeIfPresent(summarizedGeminiCumulativeTotal, forKey: .summarizedGeminiCumulativeTotal)
+		try container.encodeIfPresent(turnID, forKey: .turnID)
 	}
 }
 

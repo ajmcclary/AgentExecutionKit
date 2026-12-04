@@ -18,14 +18,14 @@ final class AgentSessionContractsTests:XCTestCase {
     }
     func testLegacyMinimalDecodeRetainsVersionZeroAndOptionalDefaults() throws {
         let s=try decode(minimal)
-        XCTAssertEqual(s.serializationVersion,0);XCTAssertEqual(AgentSession.currentSerializationVersion,4)
+        XCTAssertEqual(s.serializationVersion,0);XCTAssertEqual(AgentSession.currentSerializationVersion,5)
         XCTAssertEqual(s.id,id);XCTAssertEqual(s.savedAt,date);XCTAssertEqual(s.name,"session")
         XCTAssertTrue(s.items.isEmpty);XCTAssertNil(s.transcript);XCTAssertTrue(s.providerTokenUsageByTurn.isEmpty)
         XCTAssertNil(s.geminiACPResumeMetadata);XCTAssertFalse(s.isMCPOriginated);XCTAssertFalse(s.pendingHandoffDefersProviderLockUntilSend)
     }
     func testDefaultConstructionUsesCurrentVersionAndExistingFlags() {
         let s=AgentSession(id:id,savedAt:date)
-        XCTAssertEqual(s.serializationVersion,4);XCTAssertEqual(s.name,"Agent Session")
+        XCTAssertEqual(s.serializationVersion,5);XCTAssertEqual(s.name,"Agent Session")
         XCTAssertTrue(s.autoEditEnabled);XCTAssertFalse(s.isMCPOriginated);XCTAssertFalse(s.pendingHandoffDefersProviderLockUntilSend)
     }
     func testCurrentFullEnvelopePreservesExactFieldSet() throws {
