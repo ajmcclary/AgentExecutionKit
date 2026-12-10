@@ -59,4 +59,66 @@ final class ClaudeResultUsageFieldsTests: XCTestCase {
 		XCTAssertEqual(normalized?.modelUsage, expected)
 		XCTAssertEqual(legacy?.modelContextWindow, 200000)
 	}
+
+	/// The `message_stop`s each lane produces for several results read by one translator.
+	private func stopSeries(_ results: [String]) -> (legacy: [AIStreamResult], normalized: [AIStreamResult]) {
+		var translator = ClaudeSDKNDJSONTranslator()
+		_ = translator.translate(Data(initLine.utf8))
+		var legacy: [AIStreamResult] = []
+		var normalized: [AIStreamResult] = []
+		for line in results {
+			let batch = translator.translate(Data(line.utf8))
+			legacy += batch.results.filter { $0.type == "message_stop" }
+			normalized += ClaudeNativeResultProjection.project(batch.normalizedEvents).filter { $0.type == "message_stop" }
+		}
+		return (legacy, normalized)
+	}
+
+	private func result(_ uuid: String, sonnet: (Int, Int, Int), haiku: (Int, Int)?) -> String {
+		var models = #""claude-sonnet-4-5":{"inputTokens":\#(sonnet.0),"outputTokens":\#(sonnet.1),"cacheReadInputTokens":\#(sonnet.2)}"#
+		if let haiku { models += #","claude-haiku-4-5":{"inputTokens":\#(haiku.0),"outputTokens":\#(haiku.1)}"# }
+		return #"{"type":"result","uuid":"\#(uuid)","usage":{"input_tokens":1,"output_tokens":1},"modelUsage":{\#(models)}}"#
+	}
+
+	/// The CLI's `modelUsage` is a running total for the process ("read the latest result
+	/// rather than summing across results"), so each stop carries the turn's difference.
+	func testPerModelUsageIsTheDifferenceFromThePreviousResult() {
+		let (legacy, normalized) = stopSeries([
+			result("t1", sonnet: (10, 4, 100), haiku: nil),
+			result("t2", sonnet: (25, 9, 300), haiku: (7, 2)),
+		])
+		let expected = [
+			AIStreamModelUsage(model: "claude-haiku-4-5", inputTokens: 7, outputTokens: 2, cachedInputTokens: nil, cacheWriteTokens: nil),
+			AIStreamModelUsage(model: "claude-sonnet-4-5", inputTokens: 15, outputTokens: 5, cachedInputTokens: 200, cacheWriteTokens: nil),
+		]
+		for stops in [legacy, normalized] {
+			XCTAssertEqual(stops.count, 2)
+			XCTAssertEqual(stops.first?.modelUsage?.map(\.inputTokens), [10])
+			XCTAssertEqual(stops.last?.modelUsage, expected)
+		}
+	}
+
+	/// A model that did nothing this turn is left out, so a one-model turn reads as one model.
+	func testModelWithNoNewUsageIsLeftOut() {
+		let (legacy, normalized) = stopSeries([
+			result("t1", sonnet: (10, 4, 100), haiku: (7, 2)),
+			result("t2", sonnet: (30, 8, 100), haiku: (7, 2)),
+		])
+		for stops in [legacy, normalized] {
+			XCTAssertEqual(stops.last?.modelUsage?.map(\.model), ["claude-sonnet-4-5"])
+			XCTAssertEqual(stops.last?.modelUsage?.first?.inputTokens, 20)
+		}
+	}
+
+	/// A running total that goes down (a resumed process, or /clear) starts a fresh baseline.
+	func testRunningTotalThatDropsStartsAFreshBaseline() {
+		let (legacy, normalized) = stopSeries([
+			result("t1", sonnet: (50, 20, 500), haiku: nil),
+			result("t2", sonnet: (6, 2, 40), haiku: nil),
+		])
+		for stops in [legacy, normalized] {
+			XCTAssertEqual(stops.last?.modelUsage?.first?.inputTokens, 6)
+			XCTAssertEqual(stops.last?.modelUsage?.first?.cachedInputTokens, 40)
+		}
+	}
 }

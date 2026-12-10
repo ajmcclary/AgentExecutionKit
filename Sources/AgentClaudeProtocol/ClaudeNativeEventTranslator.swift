@@ -9,6 +9,8 @@ public struct ClaudeNativeEventTranslator: Sendable {
 	/// The model the session's `init` frame reported (Phase 7b); stamped on each turn's
 	/// `message_stop` as `reportedModel`.
 	private var initModel: String?
+	/// Per-model running totals from earlier results (Phase 7b).
+	private var modelUsageBaseline = ClaudeModelUsageBaseline()
 	private var toolNameByToolUseID: [String: String] = [:]
 	private var invocationIDByToolUseID: [String: UUID] = [:]
 	private let enableDebugLogging: Bool
@@ -711,9 +713,10 @@ public struct ClaudeNativeEventTranslator: Sendable {
 		let modelContextWindow = parseModelContextWindow(json["modelUsage"] as? [String: Any])
 		let cost = json["total_cost_usd"] as? Double
 		let stopReason = firstString(in: json, keys: ["stop_reason", "stopReason"])
-		let usageFields = ClaudeTurnUsageFields.parse(
+		var usageFields = ClaudeTurnUsageFields.parse(
 			result: json, initModel: initModel, count: { tokenCount($0) }, cacheCounts: { cacheCounts($0) }
 		)
+		usageFields.applyTurnUsage(from: &modelUsageBaseline, initModel: initModel)
 		let resultSubtype = firstString(in: json, keys: ["subtype"])?
 			.trimmingCharacters(in: .whitespacesAndNewlines)
 			.lowercased()

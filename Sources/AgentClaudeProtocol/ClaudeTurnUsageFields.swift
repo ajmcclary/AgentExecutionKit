@@ -64,6 +64,15 @@ struct ClaudeTurnUsageFields: Equatable, Sendable {
 		)
 	}
 
+	/// Replaces the per-model running totals with this turn's share of them. With no model
+	/// from `init`, the reported model is the turn's one model, if it used only one.
+	mutating func applyTurnUsage(from baseline: inout ClaudeModelUsageBaseline, initModel: String?) {
+		guard let totals = modelUsage else { return }
+		let turn = baseline.turnUsage(fromRunningTotals: totals)
+		reportedModel = initModel.flatMap { $0.isEmpty ? nil : $0 } ?? (turn.count == 1 ? turn.first?.model : nil)
+		modelUsage = turn.isEmpty ? nil : turn
+	}
+
 	/// The fields as a normalized event's `extra`; nothing is written for a nil field.
 	var extra: [String: ClaudeJSONValue] {
 		var out: [String: ClaudeJSONValue] = [:]
