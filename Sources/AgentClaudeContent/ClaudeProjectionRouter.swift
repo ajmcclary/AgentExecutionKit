@@ -41,6 +41,13 @@ public enum ClaudeProjectionRouter {
 		batch.normalizedEvents.filter { if case .usage = $0 { return true } else { return false } }
 	}
 
+	/// The normalized rate-limit telemetry in a batch, in arrival order, so a host can
+	/// follow the provider's limit windows. Read here for the same reason as
+	/// `usageEvents(in:)`: the router stays the one reader of `normalizedEvents`.
+	public static func rateLimitEvents(in batch: ClaudeNativeTranslationBatch) -> [ClaudeRuntimeEvent] {
+		batch.normalizedEvents.filter { if case .telemetry(.rateLimit) = $0 { return true } else { return false } }
+	}
+
 	/// Selects the semantic lane for `authority` and extracts turn-aggregate
 	/// identities from the same batch.
 	///

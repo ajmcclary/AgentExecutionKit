@@ -46,7 +46,7 @@ public struct ClaudeContentFrame: Sendable {
 		var didEmitIdentity = false
 		var steps: [Step] = []
 		if let translatorSessionID, !translatorSessionID.isEmpty { steps.append(.sessionID(translatorSessionID)) }
-		for event in batch.normalizedEvents {
+		for event in ClaudeProjectionRouter.rateLimitEvents(in: batch) {
 			if case .telemetry(.rateLimit(let status, let rateLimitType, let overageStatus, let extra)) = event {
 				steps.append(.emit(.rateLimit(ClaudeRateLimitInfo(
 					status: status, rateLimitType: rateLimitType, overageStatus: overageStatus, extra: extra
