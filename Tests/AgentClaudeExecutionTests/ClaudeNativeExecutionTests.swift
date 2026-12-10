@@ -34,6 +34,7 @@ final class ClaudeNativeExecutionTests: XCTestCase {
 			case .stream(let value): return "stream:\(value.type)"
 			case .runtimeInit(let value): return "init:\(value.sessionID ?? "nil"):\(value.initializeResponse != nil)"
 			case .turnAggregateIdentity: return "identity"
+			case .rateLimit: return "rateLimit"
 			case .turnCompleted(_, let status): return "complete:\(status)"
 			case .error: return "error"
 			case .approvalRequest: return "approval"

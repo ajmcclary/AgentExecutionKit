@@ -59,5 +59,8 @@ public enum ClaudeNativeEvent: Sendable {
 	/// Identity only; emitted immediately before its aggregate message_stop. It
 	/// creates no transcript/persistence row or UI refresh by itself.
 	case turnAggregateIdentity(ClaudeUsageIdentity)
+	/// Every `rate_limit_event`, `allowed` included (Phase 7d). Creates no
+	/// transcript row by itself; the "Rate limit" row stays a `.stream` result.
+	case rateLimit(ClaudeRateLimitInfo)
 	case error(String)
 }

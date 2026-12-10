@@ -892,9 +892,15 @@ public struct ClaudeNativeEventTranslator: Sendable {
 		// Emitted BEFORE the "allowed" guard, deliberately. Core carries the routine
 		// status verbatim so the fact survives decoding; the projection suppresses it
 		// to match the results lane. Guarding first would discard it permanently.
+		// Phase 7d: the reset time, utilization and per-window entries ride in
+		// `extra` so the host can show limits; the other keys stay out.
+		var extra: [String: ClaudeJSONValue] = [:]
+		for key in ["resetsAt", "utilization", "unifiedWindows"] where info[key] != nil {
+			extra[key] = ClaudeJSONValue.from(info[key])
+		}
 		pendingNormalizedEvents.append(.telemetry(.rateLimit(
 			status: status, rateLimitType: rateLimitType,
-			overageStatus: overageStatus, extra: [:]
+			overageStatus: overageStatus, extra: extra
 		)))
 		// "allowed" is a routine telemetry event and should not clutter transcript UI.
 		guard status != "allowed" else { return [] }

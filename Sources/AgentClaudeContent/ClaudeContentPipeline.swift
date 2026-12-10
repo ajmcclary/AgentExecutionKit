@@ -46,6 +46,13 @@ public struct ClaudeContentFrame: Sendable {
 		var didEmitIdentity = false
 		var steps: [Step] = []
 		if let translatorSessionID, !translatorSessionID.isEmpty { steps.append(.sessionID(translatorSessionID)) }
+		for event in batch.normalizedEvents {
+			if case .telemetry(.rateLimit(let status, let rateLimitType, let overageStatus, let extra)) = event {
+				steps.append(.emit(.rateLimit(ClaudeRateLimitInfo(
+					status: status, rateLimitType: rateLimitType, overageStatus: overageStatus, extra: extra
+				))))
+			}
+		}
 		for result in projection.results {
 			if let id = result.providerSessionID, !id.isEmpty { steps.append(.sessionID(id)) }
 			// These are run-state updates, not transcript rows. Preserve forwarding
