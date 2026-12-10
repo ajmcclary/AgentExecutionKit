@@ -139,7 +139,8 @@ public struct ClaudeHeadlessEventParser: Sendable {
 		case "result":
 			// Parse usage and cost
 			let usageDict = json["usage"] as? [String: Any]
-			let usage = ClaudeEventParser.parseUsage(usageDict)
+			var usage = ClaudeEventParser.parseUsage(usageDict)
+			usage?.reportedModel = ClaudeEventParser.soleModel(json["modelUsage"] as? [String: Any])
 			let cost = json["total_cost_usd"] as? Double
 			let stopReason = (json["stop_reason"] as? String ?? json["stopReason"] as? String)
 
@@ -241,7 +242,10 @@ public struct ClaudeHeadlessEventParser: Sendable {
 				promptTokens: usage?.inputTokens,
 				completionTokens: usage?.outputTokens,
 				cost: cost,
-				providerSessionID: providerSessionID
+				providerSessionID: providerSessionID,
+				cachedInputTokens: usage?.cachedInputTokens,
+				cacheWriteTokens: usage?.cacheWriteTokens,
+				reportedModel: usage?.reportedModel
 			)
 		}
 	}
@@ -310,7 +314,15 @@ private enum AgentStreamEvent {
     case completion(usage: TokenUsage?, cost: Double?, providerSessionID: String?)
 }
 private enum AgentLifecycleEvent { case initialized }
-private struct TokenUsage { let inputTokens: Int; let outputTokens: Int }
+private struct TokenUsage {
+	let inputTokens: Int
+	let outputTokens: Int
+	/// Phase 7b: cache reads and writes (nil when the key is absent), and the model the
+	/// run reported through `modelUsage` when exactly one model served it.
+	var cachedInputTokens: Int? = nil
+	var cacheWriteTokens: Int? = nil
+	var reportedModel: String? = nil
+}
 private enum ClaudeEventParser {
 	static func extractString(_ value: Any?) -> String? {
 		switch value {
@@ -335,9 +347,20 @@ private enum ClaudeEventParser {
 		let input = Self.numberToInt(value["input_tokens"]) ?? Self.numberToInt(value["inputTokens"])
 		let output = Self.numberToInt(value["output_tokens"]) ?? Self.numberToInt(value["outputTokens"])
 		if let input, let output {
-			return TokenUsage(inputTokens: input, outputTokens: output)
+			return TokenUsage(
+				inputTokens: input,
+				outputTokens: output,
+				cachedInputTokens: Self.numberToInt(value["cache_read_input_tokens"]) ?? Self.numberToInt(value["cacheReadInputTokens"]),
+				cacheWriteTokens: Self.numberToInt(value["cache_creation_input_tokens"]) ?? Self.numberToInt(value["cacheCreationInputTokens"])
+			)
 		}
 		return nil
+	}
+
+	/// The one model in a result's `modelUsage`, or nil when it names none or several.
+	static func soleModel(_ value: [String: Any]?) -> String? {
+		guard let value, value.count == 1, let model = value.keys.first, !model.isEmpty else { return nil }
+		return model
 	}
 
 	private static func numberToInt(_ value: Any?) -> Int? {

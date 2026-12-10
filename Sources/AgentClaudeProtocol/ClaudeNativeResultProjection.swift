@@ -184,6 +184,7 @@ public enum ClaudeNativeResultProjection {
 				}
 				// contextUsedTokens stays nil: a billed-turn aggregate is not a live
 				// context snapshot. This mirrors parseResultMessage exactly.
+				let usageFields = ClaudeTurnUsageFields(extra: r.extra)
 				out.append(AIStreamResult(
 					type: "message_stop",
 					text: nil,
@@ -192,7 +193,11 @@ public enum ClaudeNativeResultProjection {
 					cost: pendingTurnAggregate?.costUSD,
 					providerSessionID: r.sessionID,
 					stopReason: r.stopReason,
-					modelContextWindow: pendingTurnAggregate?.modelContextWindow
+					modelContextWindow: pendingTurnAggregate?.modelContextWindow,
+					cachedInputTokens: usageFields.cachedInputTokens,
+					cacheWriteTokens: usageFields.cacheWriteTokens,
+					reportedModel: usageFields.reportedModel,
+					modelUsage: usageFields.modelUsage
 				))
 				pendingTurnAggregate = nil
 			}

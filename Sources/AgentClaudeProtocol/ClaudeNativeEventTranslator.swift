@@ -6,6 +6,9 @@ import ProcessStreamFraming
 
 public struct ClaudeNativeEventTranslator: Sendable {
 	public private(set) var cliSessionID: String?
+	/// The model the session's `init` frame reported (Phase 7b); stamped on each turn's
+	/// `message_stop` as `reportedModel`.
+	private var initModel: String?
 	private var toolNameByToolUseID: [String: String] = [:]
 	private var invocationIDByToolUseID: [String: UUID] = [:]
 	private let enableDebugLogging: Bool
@@ -151,9 +154,10 @@ public struct ClaudeNativeEventTranslator: Sendable {
 			if let sessionID = firstString(in: json, keys: ["session_id", "sessionId"]) {
 				cliSessionID = sessionID
 			}
+			initModel = firstString(in: json, keys: ["model"])
 			pendingNormalizedEvents.append(.systemInit(.init(
 				sessionID: cliSessionID,
-				model: firstString(in: json, keys: ["model"]),
+				model: initModel,
 				permissionMode: firstString(in: json, keys: ["permissionMode", "permission_mode"]),
 				tools: (json["tools"] as? [Any])?.compactMap { $0 as? String } ?? [],
 				extra: [:]
@@ -707,6 +711,7 @@ public struct ClaudeNativeEventTranslator: Sendable {
 		let modelContextWindow = parseModelContextWindow(json["modelUsage"] as? [String: Any])
 		let cost = json["total_cost_usd"] as? Double
 		let stopReason = firstString(in: json, keys: ["stop_reason", "stopReason"])
+		let usageFields = ClaudeTurnUsageFields.parse(result: json, initModel: initModel, count: { tokenCount($0) })
 		let resultSubtype = firstString(in: json, keys: ["subtype"])?
 			.trimmingCharacters(in: .whitespacesAndNewlines)
 			.lowercased()
@@ -747,7 +752,11 @@ public struct ClaudeNativeEventTranslator: Sendable {
 				cost: cost,
 				providerSessionID: cliSessionID,
 				stopReason: stopReason,
-				modelContextWindow: modelContextWindow
+				modelContextWindow: modelContextWindow,
+				cachedInputTokens: usageFields.cachedInputTokens,
+				cacheWriteTokens: usageFields.cacheWriteTokens,
+				reportedModel: usageFields.reportedModel,
+				modelUsage: usageFields.modelUsage
 			)
 		)
 		// Slice 4a: the billed-turn aggregate is a distinct normalized fact from the
@@ -781,7 +790,9 @@ public struct ClaudeNativeEventTranslator: Sendable {
 			// from the same parse. Reading it once and using it for both lanes is
 			// what keeps them from drifting.
 			stopReason: stopReason,
-			extra: [:]
+			// Phase 7b: the usage fields the results lane stamps above, carried here
+			// so the projection's message_stop is identical.
+			extra: usageFields.extra
 		)))
 		return results
 	}

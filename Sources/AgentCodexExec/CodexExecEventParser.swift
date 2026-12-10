@@ -68,6 +68,8 @@ public struct CodexExecEventParser: Sendable {
 			let usage = raw["usage"] as? [String: Any]
 			let promptTokens = usage?["input_tokens"] as? Int
 			let completionTokens = usage?["output_tokens"] as? Int
+			// Phase 7b: Codex's input includes cached input; Ready Room splits it.
+			let cachedInputTokens = usage?["cached_input_tokens"] as? Int
 			let cost = raw["total_cost_usd"] as? Double
 			return AIStreamResult(
 				type: "message_stop",
@@ -75,7 +77,8 @@ public struct CodexExecEventParser: Sendable {
 				reasoning: nil,
 				promptTokens: promptTokens,
 				completionTokens: completionTokens,
-				cost: cost
+				cost: cost,
+				cachedInputTokens: cachedInputTokens
 			)
 
 		case "error":
