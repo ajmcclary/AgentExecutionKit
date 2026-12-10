@@ -711,7 +711,9 @@ public struct ClaudeNativeEventTranslator: Sendable {
 		let modelContextWindow = parseModelContextWindow(json["modelUsage"] as? [String: Any])
 		let cost = json["total_cost_usd"] as? Double
 		let stopReason = firstString(in: json, keys: ["stop_reason", "stopReason"])
-		let usageFields = ClaudeTurnUsageFields.parse(result: json, initModel: initModel, count: { tokenCount($0) })
+		let usageFields = ClaudeTurnUsageFields.parse(
+			result: json, initModel: initModel, count: { tokenCount($0) }, cacheCounts: { cacheCounts($0) }
+		)
 		let resultSubtype = firstString(in: json, keys: ["subtype"])?
 			.trimmingCharacters(in: .whitespacesAndNewlines)
 			.lowercased()
@@ -1259,6 +1261,14 @@ public struct ClaudeNativeEventTranslator: Sendable {
 			costUSD: costUSD,
 			extra: [:]
 		))
+	}
+
+	/// Cache reads and writes in one usage object (Phase 7b), nil when a key is absent.
+	/// Kept beside the breakdown parser so the app has one reader of Claude's cache keys.
+	private func cacheCounts(_ value: [String: Any]) -> (read: Int?, write: Int?) {
+		let breakdownRead = tokenCount(value["cache_read_input_tokens"]) ?? tokenCount(value["cacheReadInputTokens"])
+		let breakdownWrite = tokenCount(value["cache_creation_input_tokens"]) ?? tokenCount(value["cacheCreationInputTokens"])
+		return (breakdownRead, breakdownWrite)
 	}
 
 	private func parseUsage(_ value: [String: Any]?) -> ParsedTokenUsage? {

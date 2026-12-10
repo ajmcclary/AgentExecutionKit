@@ -30,26 +30,35 @@ struct ClaudeTurnUsageFields: Equatable, Sendable {
 	}
 
 	/// From a `result` frame. `initModel` is the model the session's `init` reported;
-	/// `count` is the caller's bounded token parser. A key that is absent stays nil.
-	static func parse(result json: [String: Any], initModel: String?, count: (Any?) -> Int?) -> ClaudeTurnUsageFields {
+	/// `count` is the caller's bounded token parser, and `cacheCounts` its cache-aware
+	/// parser (the translator's, the app's one reader of Claude's cache keys, boundary rule
+	/// R11a). A key that is absent stays nil.
+	static func parse(
+		result json: [String: Any],
+		initModel: String?,
+		count: (Any?) -> Int?,
+		cacheCounts: ([String: Any]) -> (read: Int?, write: Int?)
+	) -> ClaudeTurnUsageFields {
 		let usage = json["usage"] as? [String: Any]
 		let perModel = (json["modelUsage"] as? [String: Any]).map { entries -> [AIStreamModelUsage] in
 			entries.keys.sorted().compactMap { model -> AIStreamModelUsage? in
 				guard !model.isEmpty, let entry = entries[model] as? [String: Any] else { return nil }
+				let cache = cacheCounts(entry)
 				return AIStreamModelUsage(
 					model: model,
 					inputTokens: count(entry["inputTokens"] ?? entry["input_tokens"]) ?? 0,
 					outputTokens: count(entry["outputTokens"] ?? entry["output_tokens"]) ?? 0,
-					cachedInputTokens: count(entry["cacheReadInputTokens"] ?? entry["cache_read_input_tokens"]),
-					cacheWriteTokens: count(entry["cacheCreationInputTokens"] ?? entry["cache_creation_input_tokens"])
+					cachedInputTokens: cache.read,
+					cacheWriteTokens: cache.write
 				)
 			}
 		}
 		let reported = initModel.flatMap { $0.isEmpty ? nil : $0 }
 			?? (perModel?.count == 1 ? perModel?.first?.model : nil)
+		let cache = usage.map(cacheCounts)
 		return ClaudeTurnUsageFields(
-			cachedInputTokens: usage.flatMap { count($0["cache_read_input_tokens"] ?? $0["cacheReadInputTokens"]) },
-			cacheWriteTokens: usage.flatMap { count($0["cache_creation_input_tokens"] ?? $0["cacheCreationInputTokens"]) },
+			cachedInputTokens: cache?.read,
+			cacheWriteTokens: cache?.write,
 			reportedModel: reported,
 			modelUsage: (perModel?.isEmpty ?? true) ? nil : perModel
 		)
