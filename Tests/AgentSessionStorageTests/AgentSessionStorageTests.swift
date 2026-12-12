@@ -165,6 +165,49 @@ final class AgentSessionStorageTests: XCTestCase {
         XCTAssertEqual(rebuilt.lastReconciledAt, date)
         let decision = s.scheduleReconciliation(folder: folder, delaySeconds: 0) { _ in XCTFail() }; XCTAssertTrue(decision.alreadyReconciled); XCTAssertFalse(decision.scheduled)
     }
+    func testSuspendedRebuildKeepsANewerVersionOfTheSameSession() async throws {
+        let fs = MemoryFiles(); let s = store(fs)
+        let old = row()
+        let updated = row(name: "saved during scan")
+        fs.put(Data(), at: folder.appendingPathComponent(old.filename))
+        s.upsert(old, folder: folder)
+        s.markReconciledForTesting(folder: folder)
+        let rebuilt = try await s.rebuild(folder: folder, loadRecord: { _, _, _ in
+            await Task { @MainActor in
+                s.upsertIfPresent(updated, folder: self.folder)
+            }.value
+            return old
+        })
+        XCTAssertEqual(rebuilt.entries, [updated])
+        XCTAssertEqual(s.read(folder: folder, preferCache: false)?.index.entries, [updated])
+        XCTAssertTrue(s.scheduleReconciliation(folder: folder, delaySeconds: 0) { _ in }.scheduled)
+        s.clearForTesting(folder: folder)
+    }
+
+    func testSuspendedRebuildCannotOverwriteAnUpsertOrResurrectARemovedRow() async throws {
+        let fs = MemoryFiles(); let s = store(fs)
+        let old = row()
+        let new = row("00000000-0000-0000-0000-000000000002", filename: "Session-two.json")
+        let original = folder.appendingPathComponent(old.filename)
+        fs.put(Data(), at: original)
+        s.upsert(old, folder: folder)
+        let alias = folder.appendingPathComponent("../Sessions", isDirectory: true)
+        let rebuilt = try await s.rebuild(folder: folder, loadRecord: { _, _, _ in
+            await Task { @MainActor in
+                fs.put(Data(), at: alias.appendingPathComponent(new.filename))
+                s.upsert(new, folder: alias)
+                fs.state.withLock { $0.values[original] = nil }
+                s.remove(matching: { $0.id == old.id }, folder: alias)
+            }.value
+            return old
+        })
+        XCTAssertEqual(rebuilt.entries, [new])
+        XCTAssertEqual(s.read(folder: folder)?.index.entries, [new])
+        XCTAssertEqual(s.read(folder: folder, preferCache: false)?.index.entries, [new])
+        XCTAssertTrue(s.scheduleReconciliation(folder: folder, delaySeconds: 0) { _ in }.scheduled)
+        s.clearForTesting(folder: folder)
+    }
+
     func testRebuildIsBestEffortOnIndexWriteFailureButReturnsAuthoritativeRecords() async throws {
         let fs = MemoryFiles(); let s = store(fs); fs.put(Data(), at: folder.appendingPathComponent(row().filename)); fs.state.withLock { $0.failWrites = true }
         let rebuilt = try await s.rebuild(folder: folder, loadRecord: { _, _, _ in self.row() })

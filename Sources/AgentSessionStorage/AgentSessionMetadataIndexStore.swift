@@ -43,6 +43,7 @@ public final class AgentSessionMetadataIndexStore<Index: AgentSessionIndexDocume
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private var cache: [URL: Index] = [:]
+    private var mutationGeneration: [URL: UInt64] = [:]
     private var scheduled: [URL: Scheduled] = [:]
     private var reconciled: Set<URL> = []
     public init(layout: AgentSessionIndexLayout, files: AgentSessionIndexFileSystem = .foundation,
@@ -88,11 +89,13 @@ public final class AgentSessionMetadataIndexStore<Index: AgentSessionIndexDocume
     }
     public func write(_ index: Index, folder: URL, observe: (Observation) -> Void = { _ in }) throws {
         observe(.willWrite)
+        let key = folder.standardizedFileURL
+        mutationGeneration[key, default: 0] &+= 1
         var normalized = index
         normalized.schemaVersion = Index.currentSchemaVersion
         normalized.entries = Self.sortedRecords(normalized.entries)
         let data = try encoder.encode(normalized)
-        cache[folder.standardizedFileURL] = normalized
+        cache[key] = normalized
         try files.write(data, indexURL(in: folder))
         observe(.write(entries: normalized.entries.count, quarantined: normalized.quarantinedFiles.count))
     }
@@ -113,6 +116,8 @@ public final class AgentSessionMetadataIndexStore<Index: AgentSessionIndexDocume
     }
     public func remove(matching predicate: (Index.Record) -> Bool, folder: URL, observe: (Observation) -> Void = { _ in }) {
         observe(.willRemove)
+        // A pending scan may already have read a file missing from the index.
+        mutationGeneration[folder.standardizedFileURL, default: 0] &+= 1
         guard var index = read(folder: folder, observe: observe)?.index else { observe(.remove(before: 0, after: 0, changed: false)); return }
         let before = index.entries.count
         index.entries.removeAll(where: predicate)
@@ -139,6 +144,9 @@ public final class AgentSessionMetadataIndexStore<Index: AgentSessionIndexDocume
                         observe: (Observation) -> Void = { _ in },
                         isolation: isolated (any Actor)? = #isolation) async throws -> Index {
         observe(.willRebuild)
+        let key = folder.standardizedFileURL
+        let generation = mutationGeneration[key]
+        reconciled.remove(key)
         let date = now(); let sessions = try sessionFiles(in: folder, observe: observe)
         var records: [Index.Record] = []; var quarantine: [Index.Quarantine] = []
         records.reserveCapacity(sessions.count)
@@ -147,11 +155,18 @@ public final class AgentSessionMetadataIndexStore<Index: AgentSessionIndexDocume
             do { records.append(try await loadRecord(url, observation, date)) }
             catch { quarantine.append(.init(filename: url.lastPathComponent, observedFileSize: observation.size,
                                              observedFileModificationDate: observation.modified, errorDescription: String(describing: error), lastAttemptedAt: date)) }
+            // Loading yields the owning actor. A later save, deletion, or
+            // completed rebuild supersedes this snapshot, even on disk write
+            // failure. Keep the newer cache and allow another reconciliation.
+            guard mutationGeneration[key] == generation else {
+                guard let current = read(folder: folder)?.index else { throw CancellationError() }
+                return current
+            }
         }
         let index = Index(schemaVersion: Index.currentSchemaVersion, generatedAt: date, lastReconciledAt: date,
                           entries: Self.sortedRecords(records), quarantinedFiles: quarantine)
         try? write(index, folder: folder, observe: observe)
-        reconciled.insert(folder.standardizedFileURL)
+        reconciled.insert(key)
         observe(.rebuild(sessionFiles: sessions.count, records: records.count, quarantined: quarantine.count)); return index
     }
     @discardableResult public func scheduleReconciliation(folder: URL, delaySeconds: TimeInterval,
