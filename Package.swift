@@ -1,5 +1,22 @@
 // swift-tools-version: 6.3
+import Foundation
 import PackageDescription
+
+/// A first-party dependency. Beside a checkout of the dependency (both packages
+/// checked out as git submodules of one repository, in one directory) this is
+/// that checkout, so a build that also names it by path sees one location for
+/// the package. Anywhere else (a clone of this repository alone, or this
+/// package resolved by URL) it is the published release. Set
+/// `KIT_DEPENDENCIES=url` to get the release in either case.
+func firstParty(_ directory: String, _ release: Package.Dependency) -> Package.Dependency {
+    let here = Context.packageDirectory
+    let files = FileManager.default
+    guard ProcessInfo.processInfo.environment["KIT_DEPENDENCIES"] != "url",
+          files.fileExists(atPath: "\(here)/../../.gitmodules"),
+          files.fileExists(atPath: "\(here)/../\(directory)/Package.swift")
+    else { return release }
+    return .package(path: "../\(directory)")
+}
 
 let settings: [SwiftSetting] = [.swiftLanguageMode(.v6), .enableExperimentalFeature("StrictConcurrency")]
 let package = Package(
@@ -53,13 +70,34 @@ let package = Package(
         .library(name: "AgentNativeProcessTransport", targets: ["AgentNativeProcessTransport"])
     ],
     dependencies: [
-        .package(url: "https://github.com/ajmcclary/ProcessKit.git", .upToNextMinor(from: "0.1.0-beta.6")),
-        .package(url: "https://github.com/ajmcclary/AgentRuntimeKit.git", .upToNextMinor(from: "0.1.0-beta.4")),
-        .package(url: "https://github.com/ajmcclary/CodexRuntimeKit.git", .upToNextMinor(from: "0.1.0-beta.8")),
-        .package(url: "https://github.com/ajmcclary/CodexAppServerKit.git", .upToNextMinor(from: "0.1.0-beta.6")),
-        .package(url: "https://github.com/ajmcclary/ClaudeRuntimeKit.git", .upToNextMinor(from: "0.1.0-beta.5")),
-        .package(url: "https://github.com/ajmcclary/OpenCodeRuntimeKit.git", .upToNextMinor(from: "0.1.0-beta.5")),
-        .package(url: "https://github.com/ajmcclary/AIClientKit.git", .upToNextMinor(from: "0.1.0-beta.16"))
+        firstParty(
+            "ProcessKit",
+            .package(url: "https://github.com/ajmcclary/ProcessKit.git", .upToNextMinor(from: "0.1.0-beta.6"))
+        ),
+        firstParty(
+            "AgentRuntimeKit",
+            .package(url: "https://github.com/ajmcclary/AgentRuntimeKit.git", .upToNextMinor(from: "0.1.0-beta.4"))
+        ),
+        firstParty(
+            "CodexRuntimeKit",
+            .package(url: "https://github.com/ajmcclary/CodexRuntimeKit.git", .upToNextMinor(from: "0.1.0-beta.8"))
+        ),
+        firstParty(
+            "CodexAppServerKit",
+            .package(url: "https://github.com/ajmcclary/CodexAppServerKit.git", .upToNextMinor(from: "0.1.0-beta.6"))
+        ),
+        firstParty(
+            "ClaudeRuntimeKit",
+            .package(url: "https://github.com/ajmcclary/ClaudeRuntimeKit.git", .upToNextMinor(from: "0.1.0-beta.5"))
+        ),
+        firstParty(
+            "OpenCodeRuntimeKit",
+            .package(url: "https://github.com/ajmcclary/OpenCodeRuntimeKit.git", .upToNextMinor(from: "0.1.0-beta.5"))
+        ),
+        firstParty(
+            "AIClientKit",
+            .package(url: "https://github.com/ajmcclary/AIClientKit.git", .upToNextMinor(from: "0.1.0-beta.16"))
+        )
     ],
     targets: [
         .target(name: "AgentSessionSidebar", dependencies: [.product(name: "AgentRuntimeKit", package: "AgentRuntimeKit")], swiftSettings: settings),
