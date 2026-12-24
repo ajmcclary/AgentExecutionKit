@@ -210,6 +210,7 @@ public struct AgentTranscriptProjectionService {
 		for turn in transcript.turns.dropFirst(reusablePrefix?.turnCount ?? 0) {
 			if let cachedProjection = cachedProjection(
 				for: turn,
+				detailedToolTailLimit: detailedToolTailLimits[turn.id] ?? 0,
 				protectedTurnID: protectedTurnID,
 				turnCaches: updatedTurnCaches
 			) {
@@ -542,17 +543,36 @@ public struct AgentTranscriptProjectionService {
 
 	private func cachedProjection(
 		for turn: AgentTranscriptTurn,
+		detailedToolTailLimit: Int,
 		protectedTurnID: UUID?,
 		turnCaches: [UUID: AgentTranscriptTurnProjectionCache]
 	) -> AgentTranscriptTurnProjectionCache? {
 		guard turn.isCompleted,
 			turn.id != protectedTurnID,
 			let cachedProjection = turnCaches[turn.id],
-			cachedProjection.token == validationToken(for: turn)
+			cachedProjection.token == validationToken(for: turn),
+			cachedDetail(in: cachedProjection, matches: detailedToolTailLimit, for: turn)
 		else {
 			return nil
 		}
 		return cachedProjection
+	}
+
+	/// The token omits the allowance left by newer turns, which can change while this
+	/// turn does not. Compare it with the detail the cached blocks actually show.
+	private func cachedDetail(
+		in cachedProjection: AgentTranscriptTurnProjectionCache,
+		matches detailedToolTailLimit: Int,
+		for turn: AgentTranscriptTurn
+	) -> Bool {
+		guard turn.retentionTier == .full else { return true }
+		let toolBlocks = cachedProjection.workingBlocks.filter { $0.kind == .standaloneTool }
+		if let groupedBlock = cachedProjection.workingBlocks.first(where: { $0.kind == .groupedHistory }) {
+			// A collapsed span shows exactly as many tools as the limit it was built with.
+			return toolBlocks.filter { $0.spanID == groupedBlock.spanID }.count == detailedToolTailLimit
+		}
+		return toolBlocks.count <= detailedToolTailLimit
+			|| !groupedHistoryWouldCollapse(in: turn, detailedToolTailLimit: detailedToolTailLimit)
 	}
 
 	private func appendCachedProjectionState(
