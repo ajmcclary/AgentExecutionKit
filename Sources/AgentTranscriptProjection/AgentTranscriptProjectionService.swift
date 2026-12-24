@@ -29,6 +29,20 @@ fileprivate struct CollapsibleLeafDescriptor {
 	}
 }
 
+/// Turns a canonical transcript into the blocks, rows and anchor indexes a host displays.
+///
+/// Choose an entry point by what the caller kept from the previous build:
+///
+/// - ``build(from:protection:)`` needs nothing and projects every turn.
+/// - ``buildWithCaches(from:protection:turnCaches:)`` reuses individual completed turns.
+/// - ``buildReusingFrozenPrefix(from:previousTranscript:previousProjection:previousProtection:protection:reusableFrozenPrefixTurnCount:)``
+///   reuses the leading compacted turns of one previous projection.
+///
+/// The service stores no projection between calls. The caller owns every cache and
+/// previous projection, and must discard them when the injected services would
+/// produce different output. Calls run synchronously on the caller. The service holds
+/// non-`Sendable` closures, so keep it in one isolation domain; the projections and
+/// caches it returns are `Sendable`.
 public struct AgentTranscriptProjectionService {
     private let services: AgentTranscriptProjectionServices
     public init(services: AgentTranscriptProjectionServices) { self.services = services }
@@ -128,6 +142,16 @@ public struct AgentTranscriptProjectionService {
 		return updatedTranscript
 	}
 
+	/// Projects every turn without reusing earlier work.
+	///
+	/// This is the reference result for the reusing entry points. Use it when no
+	/// trustworthy cache exists, for example after loading a session or changing the
+	/// injected services.
+	///
+	/// - Parameters:
+	///   - transcript: Turns in display order, oldest first. The newest full-detail
+	///     turns are first to receive the shared detailed-tool allowance.
+	///   - protection: Affects cache reuse only, so it does not change this result.
 	public func build(
 		from transcript: AgentTranscript,
 		protection: AgentTranscriptProjectionProtection = .none
@@ -139,6 +163,35 @@ public struct AgentTranscriptProjectionService {
 		).projection
 	}
 
+	/// Projects a transcript, reusing cached output for unchanged completed turns.
+	///
+	/// A turn is served from `turnCaches` when it is completed, is not protected, and its
+	/// entry's token equals ``validationToken(for:)``. Any other turn is rebuilt, so the
+	/// open turn at the tail always is. Archived turns are cached like other completed turns.
+	///
+	/// The token is structural, so the caller must handle what it cannot see:
+	///
+	/// - Before each build, pass the transcript through
+	///   ``refreshCompletedFullTurnGroupedHistoryCaches(in:)`` and use the transcript it
+	///   returns. Tools added to the latest turn can reduce the detail left for older
+	///   turns; the refresh records that reduction in their tokens. Skipping it can
+	///   leave older turns showing more detail than ``build(from:protection:)`` would.
+	/// - Remove the entry of a completed turn that still has an open response span; the
+	///   refresh skips such turns.
+	/// - Remove a turn's entry after editing its content in place without changing its
+	///   span count, activity count or conclusion.
+	/// - Pass an empty dictionary after changing the injected services.
+	///
+	/// When these hold, the projection matches ``build(from:protection:)`` for the same transcript.
+	///
+	/// - Parameters:
+	///   - transcript: Turns in display order, oldest first. Order comes from this
+	///     value, not from the caches.
+	///   - protection: The protected turn is rebuilt instead of read from `turnCaches`.
+	///   - turnCaches: Entries keyed by turn ID, normally the previous result's
+	///     ``AgentTranscriptProjectionBuildResult/updatedTurnCaches``. Pass an empty
+	///     dictionary for the first build. Never share entries between transcripts.
+	/// - Returns: The projection and the caches to pass to the next build.
 	public func buildWithCaches(
 		from transcript: AgentTranscript,
 		protection: AgentTranscriptProjectionProtection = .none,
@@ -152,6 +205,30 @@ public struct AgentTranscriptProjectionService {
 		)
 	}
 
+	/// Projects a transcript, copying its frozen prefix from a previous projection.
+	///
+	/// The frozen prefix is the leading run of non-full (condensed, summary or archived)
+	/// turns recorded by the transcript's compaction frontier. Every later turn is the
+	/// mutable tail and is rebuilt without per-turn caches.
+	///
+	/// The method compares prefix turns by value, but it cannot check that
+	/// `previousProjection` came from `previousTranscript`. Pass the complete projection
+	/// built from that transcript with equivalent services. A result of
+	/// ``workingProjection(from:)`` lacks the archived blocks and would lose them here.
+	///
+	/// - Parameters:
+	///   - transcript: The current transcript, with a valid compaction frontier.
+	///   - previousTranscript: The transcript that produced `previousProjection`.
+	///   - previousProjection: The complete projection to copy prefix turns from.
+	///   - previousProtection: The protection used for `previousProjection`.
+	///   - protection: The protection for this build. It must equal `previousProtection`.
+	///   - reusableFrozenPrefixTurnCount: The number of leading turns to reuse. It must
+	///     equal the prefix length recorded by the current frontier.
+	/// - Returns: The projection, or `nil` when reuse is refused: the count is not
+	///   positive or disagrees with the frontier, the frontier is missing or invalid,
+	///   protection changed, a prefix turn changed, or no turn follows the prefix. On
+	///   `nil`, call one of the other entry points. To continue with per-turn caches after
+	///   success, use ``updatedTurnCaches(for:projection:protection:existingTurnCaches:)``.
 	public func buildReusingFrozenPrefix(
 		from transcript: AgentTranscript,
 		previousTranscript: AgentTranscript,
@@ -294,6 +371,18 @@ public struct AgentTranscriptProjectionService {
 		)
 	}
 
+	/// Derives per-turn caches from a projection that was built without them.
+	///
+	/// Use this after ``build(from:protection:)`` or a successful frozen-prefix build.
+	/// ``buildWithCaches(from:protection:turnCaches:)`` already returns updated caches.
+	///
+	/// - Parameters:
+	///   - transcript: The exact transcript that produced `projection`. New entries take
+	///     their tokens from it, so a mismatched pair stores stale output as valid.
+	///   - projection: The complete projection, including archived blocks.
+	///   - protection: The protected turn gets no new entry; one it already has is kept.
+	///   - existingTurnCaches: Entries to update. Entries for open or missing turns are
+	///     removed, and those for other completed turns are replaced.
 	public func updatedTurnCaches(
 		for transcript: AgentTranscript,
 		projection: AgentTranscriptProjection,
@@ -387,6 +476,10 @@ public struct AgentTranscriptProjectionService {
 		)
 	}
 
+	/// Returns only the non-archived part of a projection, for display.
+	///
+	/// Keep the complete projection for later reuse: this value has no archived blocks.
+	/// Its row anchors cover visible working rows only, not rows folded into grouped history.
 	public func workingProjection(from fullProjection: AgentTranscriptProjection) -> AgentTranscriptProjection {
 		let workingRowIDs = Set(fullProjection.workingRows.map(\.id))
 		let workingBlockIDs = Set(fullProjection.workingBlocks.map(\.id))
@@ -405,6 +498,9 @@ public struct AgentTranscriptProjectionService {
 		)
 	}
 
+	/// Returns only the archived part of a complete projection.
+	///
+	/// Row anchors cover visible archived rows only.
 	public func archivedProjection(from fullProjection: AgentTranscriptProjection) -> AgentArchivedTranscriptProjection {
 		let archivedRowIDs = Set(fullProjection.archivedRows.map(\.id))
 		let archivedBlockIDs = Set(fullProjection.archivedBlocks.map(\.id))
@@ -526,6 +622,10 @@ public struct AgentTranscriptProjectionService {
 		registerBlockAnchors(for: turn, blocks: blocks, into: &anchorBlockIndex)
 	}
 
+	/// Returns the token that decides whether a cached turn may be reused.
+	///
+	/// Equal tokens mean equal structure, not equal content. See
+	/// ``AgentTranscriptTurnProjectionCache/ValidationToken`` for what is not covered.
 	public func validationToken(for turn: AgentTranscriptTurn) -> AgentTranscriptTurnProjectionCache.ValidationToken {
 		.init(
 			turnID: turn.id,

@@ -571,6 +571,8 @@ coarse semantics; protected/open turns and changed tokens do not reuse completed
 caches. Unused legacy boost-threshold helpers are removed. No UI, storage, process
 or implicit environment/settings dependency is added. Build independently with
 `swift build --target AgentTranscriptProjection`.
+See [Reusing completed turns](docs/transcript-projection-caching.md) for choosing a
+build entry point, cache validity, and a runnable example.
 
 
 `AgentSessionHydration` owns persisted-session preparation: load/run normalization,
