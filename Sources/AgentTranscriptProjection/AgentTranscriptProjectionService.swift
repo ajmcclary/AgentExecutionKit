@@ -166,19 +166,14 @@ public struct AgentTranscriptProjectionService {
 	/// Projects a transcript, reusing cached output for unchanged completed turns.
 	///
 	/// A turn is served from `turnCaches` when it is completed, is not protected, and its
-	/// entry's token equals ``validationToken(for:)``. Any other turn is rebuilt, so the
-	/// open turn at the tail always is. Archived turns are cached like other completed turns.
+	/// entry's token equals ``validationToken(for:)``. A full-detail turn must also still
+	/// have the detail its entry was built with; tools added to newer turns can reduce it.
+	/// Any other turn is rebuilt, so the open turn at the tail always is. Archived turns
+	/// are cached like other completed turns.
 	///
 	/// The token is structural, so the caller must handle what it cannot see:
 	///
-	/// - Before each build, pass the transcript through
-	///   ``refreshCompletedFullTurnGroupedHistoryCaches(in:)`` and use the transcript it
-	///   returns. Tools added to the latest turn can reduce the detail left for older
-	///   turns; the refresh records that reduction in their tokens. Skipping it can
-	///   leave older turns showing more detail than ``build(from:protection:)`` would.
-	/// - Remove the entry of a completed turn that still has an open response span; the
-	///   refresh skips such turns.
-	/// - Remove a turn's entry after editing its content in place without changing its
+	/// - Remove a turn's entry after editing its content or stored summaries without changing its
 	///   span count, activity count or conclusion.
 	/// - Pass an empty dictionary after changing the injected services.
 	///
@@ -622,7 +617,7 @@ public struct AgentTranscriptProjectionService {
 		registerBlockAnchors(for: turn, blocks: blocks, into: &anchorBlockIndex)
 	}
 
-	/// Returns the token that decides whether a cached turn may be reused.
+	/// Returns the structural token a cached turn must match to be reused.
 	///
 	/// Equal tokens mean equal structure, not equal content. See
 	/// ``AgentTranscriptTurnProjectionCache/ValidationToken`` for what is not covered.

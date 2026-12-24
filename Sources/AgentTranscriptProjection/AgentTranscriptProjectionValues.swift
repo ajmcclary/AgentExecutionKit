@@ -199,7 +199,8 @@ public struct AgentTranscriptTurnProjectionCache: Sendable, Equatable {
 	/// The structural facts compared before a cached turn is reused.
 	///
 	/// A change to any field forces a rebuild. The token does not cover text or tool
-	/// payloads, injected services, or the detail allowance left over by newer turns.
+	/// payloads or injected services. The detail allowance left over by newer turns is
+	/// not part of the token either; cached builds check it separately.
 	public struct ValidationToken: Sendable, Equatable {
 		public let turnID: UUID
 		public let retentionTier: AgentTranscriptRetentionTier

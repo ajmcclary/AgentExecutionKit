@@ -86,11 +86,9 @@ final class ProjectionCacheReuseTests: XCTestCase {
             turn(row(0, .user, "Hi"), row(1, .assistant, "Hello"), state: nil),
             turn(row(2, .user, "Next"), row(3, .assistant, "Working"), state: .running)
         ])
-        transcript = service.refreshCompletedFullTurnGroupedHistoryCaches(in: transcript)
         let first = service.buildWithCaches(from: transcript, turnCaches: [:])
 
         transcript.turns[1].responseSpans[0].activities.append(.init(from: row(4, .assistant, "Almost there")))
-        transcript = service.refreshCompletedFullTurnGroupedHistoryCaches(in: transcript)
         let second = service.buildWithCaches(from: transcript, turnCaches: first.updatedTurnCaches)
 
         XCTAssertEqual(second.projection.workingRows.map(\.text), ["Hi", "Hello", "Next", "Working", "Almost there"])

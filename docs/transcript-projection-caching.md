@@ -5,7 +5,7 @@ The service keeps nothing between builds. Choose an entry point by what you kept
 | Entry point | You supply | Reused | Rebuilt |
 | --- | --- | --- | --- |
 | `build` | Nothing | Nothing | Every turn |
-| `buildWithCaches` | The last `updatedTurnCaches` | Completed, unprotected turns whose token matches, archived ones included | Every other turn, including the open one |
+| `buildWithCaches` | The last `updatedTurnCaches` | Completed, unprotected turns whose token and detail still match, archived ones included | Every other turn, including the open one |
 | `buildReusingFrozenPrefix` | The previous transcript and its complete projection | The leading compacted turns recorded by the compaction frontier | Every later turn; returns `nil` if the prefix cannot be reused |
 
 This example appends to a running turn and builds again from the caches. The inert
@@ -52,11 +52,9 @@ var transcript = AgentTranscript(turns: [
     turn(row(0, .user, "Hi"), row(1, .assistant, "Hello"), state: nil),
     turn(row(2, .user, "Next"), row(3, .assistant, "Working"), state: .running)
 ])
-transcript = service.refreshCompletedFullTurnGroupedHistoryCaches(in: transcript)
 let first = service.buildWithCaches(from: transcript, turnCaches: [:])
 
 transcript.turns[1].responseSpans[0].activities.append(.init(from: row(4, .assistant, "Almost there")))
-transcript = service.refreshCompletedFullTurnGroupedHistoryCaches(in: transcript)
 let second = service.buildWithCaches(from: transcript, turnCaches: first.updatedTurnCaches)
 
 print(second.projection.workingRows.map(\.text))
@@ -67,10 +65,8 @@ print(second.updatedTurnCaches.count)
 // 1: the completed turn; the running turn is rebuilt every time
 ```
 
-Refresh before every cached build and keep the transcript it returns. Tools added
-to the latest turn can reduce the detail shown for older turns, and the refresh is
-what invalidates their entries. It skips a completed turn that still has an open
-response span, so remove that turn's entry yourself.
+Tools added to the latest turn can reduce the detail shown for older turns. A cached
+build checks for this and rebuilds the turns it affects.
 
 Validation tokens cover structure, not content. After editing a completed turn in
 place, remove its entry (`caches[turn.id] = nil`) before building. Discard all
